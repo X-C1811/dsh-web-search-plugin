@@ -4,6 +4,17 @@
 
 ## [未发布]
 
+## [0.8.1-rc.1] - 2026-12-15
+
+### 兼容性
+
+- 新增对 DSH `0.3.0-alpha.1`、`0.3.0-rc.1` 和 `0.3.0-rc.2` 的支持。在 `engines.dsh` 和 `dsh-web`、`dsh-credentials`、`dsh-settings`、`dsh-launch-environment` 的 peer 依赖声明中追加这三个精确版本。
+- 使用这三个版本的实际发布依赖完成隔离验证，覆盖搜索分流、第三方搜索、DeepSeek 账号和 API Key 授权、Fetch API、设置卡渲染与保存。验证使用模拟的供应商 HTTP 和设置 RPC 响应，完整桌面安装和真实账号联网尚未实测。
+
+### 变更
+
+- 包版本与 User-Agent 更新为 `0.8.1-rc.1`。
+
 ## [0.8.1-alpha.1] - 2026-11-25
 
 ### 新增
