@@ -2,10 +2,16 @@ name: Publish to npm
 
 # Only pushing a `v*` tag (e.g. v0.1.1) triggers a release.
 # Plain pushes to `main` never publish.
+# Backfill tags must point to a commit that includes the current release workflow.
 on:
   push:
     tags:
       - 'v*'
+
+# Keep the registry read and subsequent dist-tag writes in the same queued run.
+concurrency:
+  group: npm-publish
+  queue: max
 
 permissions:
   contents: write # required to create the GitHub Release
@@ -40,37 +46,6 @@ jobs:
           fi
           echo "Publishing $PKG_VERSION"
 
-      # A prerelease must never take the `latest` dist-tag: `npm install <pkg>`
-      # resolves that tag, so every fresh install would land on a build that is
-      # not ready to be the default. Publish under the prerelease identifier
-      # instead (`-alpha.1` → `alpha`, `-rc.2` → `rc`), which `npm publish`
-      # applies to the version without touching `latest`. A stable version keeps
-      # the default `latest`.
-      - name: Resolve npm dist-tag
-        id: dist_tag
-        run: |
-          PKG_VERSION=$(npm pkg get version | tr -d '"')
-          if [[ "$PKG_VERSION" == *-* ]]; then
-            IDENTIFIER="${PKG_VERSION#*-}"
-            IDENTIFIER="${IDENTIFIER%%.*}"
-            # dist-tags cannot start with a digit, so an unnamed numeric
-            # prerelease falls back to the conventional `next`.
-            if [[ ! "$IDENTIFIER" =~ ^[a-zA-Z] ]]; then
-              IDENTIFIER="next"
-            fi
-            {
-              echo "tag=$IDENTIFIER"
-              echo "prerelease=true"
-            } >> "$GITHUB_OUTPUT"
-            echo "$PKG_VERSION is a prerelease; publishing under dist-tag '$IDENTIFIER' and leaving 'latest' untouched."
-          else
-            {
-              echo "tag=latest"
-              echo "prerelease=false"
-            } >> "$GITHUB_OUTPUT"
-            echo "$PKG_VERSION is a stable release; publishing under dist-tag 'latest'."
-          fi
-
       # Release notes are taken from the matching CHANGELOG section, so the
       # GitHub Release uses the hand-maintained changelog.
       - name: Extract changelog for this version
@@ -87,17 +62,133 @@ jobs:
           fi
           cat RELEASE_NOTES.md
 
+      - name: Install npm release tools
+        run: npm install --global --ignore-scripts npm@11.21.0 semver@7.7.3
+
+      - name: Plan npm publication and channel updates
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node - "$(npm root --global)" <<'NODE'
+          const { execFileSync } = require('node:child_process');
+          const { appendFileSync } = require('node:fs');
+          const { join } = require('node:path');
+          const semver = require(join(process.argv[2], 'semver'));
+          const { name, version } = require('./package.json');
+          const parsed = new semver.SemVer(version);
+
+          const { 'dist-tags': currentTags, versions } = JSON.parse(execFileSync(
+            'npm', ['view', name, 'dist-tags', 'versions', '--json', '--prefer-online'],
+            { encoding: 'utf8' }
+          ));
+          if (!currentTags || typeof currentTags !== 'object' || !Array.isArray(versions)) {
+            throw new Error(`npm did not return release metadata for ${name}`);
+          }
+
+          const [identifier] = parsed.prerelease;
+          const prerelease = identifier !== undefined;
+          let channel = 'latest';
+          if (prerelease) {
+            const namedChannel = typeof identifier === 'string' && /^[a-z]/i.test(identifier);
+            channel = namedChannel && identifier !== 'latest' && identifier !== 'backfill' ? identifier : 'next';
+          }
+          const candidates = channel === 'rc' ? ['rc', 'next', 'latest'] : [channel];
+          const updates = candidates.filter(tag => {
+            const current = currentTags[tag];
+            const shouldUpdate = current === undefined || semver.gt(version, current);
+            console.log(`${tag}: ${current ?? '(unset)'}${shouldUpdate ? ` -> ${version}` : ' (keep)'}`);
+            return shouldUpdate;
+          });
+
+          const alreadyPublished = versions.includes(version);
+          // Older versions still need a publish tag even when all their channels have advanced.
+          const publishTag = updates.includes(channel) ? channel : 'backfill';
+          const extraTags = alreadyPublished ? updates : updates.filter(tag => tag !== publishTag);
+          let githubLatest = false;
+          if (!prerelease) {
+            const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/releases/latest`;
+            try {
+              const latestTag = execFileSync('gh', ['api', endpoint, '--jq', '.tag_name'], { encoding: 'utf8' }).trim();
+              githubLatest = semver.gte(version, latestTag);
+            } catch (error) {
+              if (!error.stderr?.includes('(HTTP 404)')) throw error;
+              githubLatest = true;
+            }
+          }
+          appendFileSync(process.env.GITHUB_OUTPUT, [
+            `package=${name}`,
+            `version=${version}`,
+            `publish_tag=${publishTag}`,
+            `already_published=${alreadyPublished}`,
+            `extra_tags=${extraTags.join(' ')}`,
+            `expected_tags=${updates.join(' ')}`,
+            `prerelease=${prerelease}`,
+            `github_latest=${githubLatest}`,
+            ''
+          ].join('\n'));
+          NODE
+
       - name: Publish to npm
-        run: npm publish --provenance --access public --tag "${{ steps.dist_tag.outputs.tag }}"
+        if: steps.release.outputs.already_published == 'false'
+        run: npm publish --provenance --access public --tag "$PUBLISH_TAG"
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PUBLISH_TAG: ${{ steps.release.outputs.publish_tag }}
+
+      - name: Advance and verify npm dist-tags
+        if: steps.release.outputs.already_published == 'false' || steps.release.outputs.extra_tags != ''
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          PACKAGE_NAME: ${{ steps.release.outputs.package }}
+          VERSION: ${{ steps.release.outputs.version }}
+          EXTRA_TAGS: ${{ steps.release.outputs.extra_tags }}
+          EXPECTED_TAGS: ${{ steps.release.outputs.expected_tags }}
+        run: |
+          wait_for_registry() {
+            for attempt in {1..12}; do
+              if "$@"; then
+                return 0
+              fi
+              if [ "$attempt" -lt 12 ]; then
+                sleep 10
+              fi
+            done
+            echo "::error::npm did not show the expected state for $PACKAGE_NAME@$VERSION. Rerun to finish the release."
+            return 1
+          }
+
+          # A freshly published version can take time to become visible to the registry API.
+          wait_for_registry npm view "$PACKAGE_NAME@$VERSION" version --prefer-online --fetch-retries=0
+          read -ra tags <<< "$EXTRA_TAGS"
+          for tag in "${tags[@]}"; do
+            npm dist-tag add "$PACKAGE_NAME@$VERSION" "$tag"
+          done
+
+          # Hold the release queue until the next run can see the updated channels.
+          if [ -n "$EXPECTED_TAGS" ]; then
+            tags_are_visible() {
+              npm view "$PACKAGE_NAME" dist-tags --json --prefer-online --fetch-retries=0 | node -e '
+                const tags = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+                if (!process.env.EXPECTED_TAGS.split(" ").every(tag => tags[tag] === process.env.VERSION)) {
+                  process.exitCode = 1;
+                }
+              '
+            }
+            wait_for_registry tags_are_visible
+          fi
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ steps.dist_tag.outputs.prerelease }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+          GITHUB_LATEST: ${{ steps.release.outputs.github_latest }}
         run: |
-          FLAGS=()
+          if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
+            echo "GitHub Release $GITHUB_REF_NAME already exists."
+            exit 0
+          fi
+          FLAGS=("--latest=$GITHUB_LATEST")
           if [ "$PRERELEASE" = "true" ]; then
             FLAGS+=(--prerelease)
           fi
