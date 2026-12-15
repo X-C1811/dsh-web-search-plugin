@@ -67,8 +67,6 @@ jobs:
 
       - name: Plan npm publication and channel updates
         id: release
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           node - "$(npm root --global)" <<'NODE'
           const { execFileSync } = require('node:child_process');
@@ -105,17 +103,6 @@ jobs:
           // Older versions still need a publish tag even when all their channels have advanced.
           const publishTag = updates.includes(channel) ? channel : 'backfill';
           const extraTags = alreadyPublished ? updates : updates.filter(tag => tag !== publishTag);
-          let githubLatest = false;
-          if (!prerelease) {
-            const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/releases/latest`;
-            try {
-              const latestTag = execFileSync('gh', ['api', endpoint, '--jq', '.tag_name'], { encoding: 'utf8' }).trim();
-              githubLatest = semver.gte(version, latestTag);
-            } catch (error) {
-              if (!error.stderr?.includes('(HTTP 404)')) throw error;
-              githubLatest = true;
-            }
-          }
           appendFileSync(process.env.GITHUB_OUTPUT, [
             `package=${name}`,
             `version=${version}`,
@@ -124,7 +111,6 @@ jobs:
             `extra_tags=${extraTags.join(' ')}`,
             `expected_tags=${updates.join(' ')}`,
             `prerelease=${prerelease}`,
-            `github_latest=${githubLatest}`,
             ''
           ].join('\n'));
           NODE
@@ -178,18 +164,26 @@ jobs:
             wait_for_registry tags_are_visible
           fi
 
-      - name: Create GitHub Release
+      - name: Sync GitHub Release with npm latest
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_NAME: ${{ steps.release.outputs.package }}
+          VERSION: ${{ steps.release.outputs.version }}
           PRERELEASE: ${{ steps.release.outputs.prerelease }}
-          GITHUB_LATEST: ${{ steps.release.outputs.github_latest }}
         run: |
-          if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
-            echo "GitHub Release $GITHUB_REF_NAME already exists."
-            exit 0
-          fi
-          FLAGS=("--latest=$GITHUB_LATEST")
-          if [ "$PRERELEASE" = "true" ]; then
+          npm_latest=$(npm view "$PACKAGE_NAME" dist-tags.latest --prefer-online)
+          FLAGS=(--latest=false)
+          if [ "$npm_latest" = "$VERSION" ]; then
+            # GitHub requires Latest releases to have the prerelease flag cleared.
+            FLAGS=(--latest --prerelease=false)
+          elif [ "$PRERELEASE" = "true" ]; then
             FLAGS+=(--prerelease)
           fi
-          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --notes-file RELEASE_NOTES.md "${FLAGS[@]}"
+
+          if gh release view "$GITHUB_REF_NAME" --json tagName >/dev/null 2>&1; then
+            if [ "$npm_latest" = "$VERSION" ]; then
+              gh release edit "$GITHUB_REF_NAME" "${FLAGS[@]}"
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "${FLAGS[@]}"
+          fi
