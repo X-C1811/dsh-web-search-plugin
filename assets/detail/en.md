@@ -6,10 +6,10 @@ Give your DeepSeek Harness agent more ways to search the web through the familia
 
 ## Choose how to search
 
-- **Call a search API directly**: DeepSeek Search API, Tavily, Brave Search, Serper, SerpApi, Exa, SearXNG, Scavio, or Firecrawl.
+- **Choose a direct search provider**: DeepSeek Search API, Tavily, Parallel, Brave Search, Serper, SerpApi, Exa, SearXNG, Scavio, or Firecrawl.
 - **Keep the official default (recommended)**: follow the conversation model. DeepSeek models use server-side search and every other model uses DeepSeek Search API, ready after install.
 - **Pin server-side search**: every model uses DeepSeek server-side search, where models on the account route use the signed-in account and every other request uses the API key.
-- **Try without a key**: choose Tavily `keyless`, or a SearXNG instance with JSON output enabled. Public services may apply rate limits.
+- **Try without a key**: choose Parallel, Tavily `keyless`, or a SearXNG instance with JSON output enabled. Selecting and saving Parallel sends web search queries to Parallel. Free access is rate-limited.
 
 ## Get started in three steps
 

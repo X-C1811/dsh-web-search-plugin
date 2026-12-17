@@ -30,6 +30,7 @@ let accountToken;
 const requests = [];
 const passed = [];
 const originalFetch = globalThis.fetch;
+const parallelEndpoint = "https://mcp.parallel.ai/mcp";
 const installed = (name) => JSON.parse(readFileSync(require.resolve(`${name}/package.json`), "utf8")).version;
 const result = { node: process.version, versions: Object.fromEntries([
 	"@deepseek-ai/dsh-web", "@deepseek-ai/cordis", "@deepseek-ai/schemastery"
@@ -53,9 +54,15 @@ ctx.provide("webServer", { register: (route) => {
 } });
 globalThis.fetch = async (input, init) => {
 	const url = String(input);
-	assert.ok(url.startsWith("https://compat.invalid/"), "unexpected external request");
+	assert.ok(url === parallelEndpoint || url.startsWith("https://compat.invalid/"), "unexpected external request");
 	requests.push({ url, init });
 	const sources = [1, 2, 3].map((n) => ({ url: `https://source.test/${n}`, title: `source${n}`, content: `snippet${n}` }));
+	if (url === parallelEndpoint) {
+		const { id } = JSON.parse(init.body);
+		return Response.json({ jsonrpc: "2.0", id, result: { structuredContent: {
+			results: sources.map(({ url, title, content }) => ({ url, title, excerpts: [content] }))
+		} } });
+	}
 	const body = url.endsWith("/messages")
 		? { content: [{ type: "web_search_tool_result", content: sources.map((x) => ({ ...x, type: "web_search_result" })) }] }
 		: url.includes("/search?") || originalHeader(init?.headers, "x-tavily-access-mode") === "keyless"
@@ -63,11 +70,12 @@ globalThis.fetch = async (input, init) => {
 			: { organic: sources.map((x) => ({ link: x.url, title: x.title, snippet: x.content })) };
 	return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
 };
-let webFiber, pluginFiber;
+let webFiber, pluginFiber, defaultsFiber;
 try {
 	webFiber = await ctx.plugin(WebRuntime, { searchProvider: "dsh-web-search", fetchProvider: "http" });
 	pluginFiber = await ctx.plugin(plugin, { provider: "serper", serperApiKey: "fixture-key", serperBaseURL: "https://compat.invalid", maxResults: 2 });
 	assert.equal(pluginFiber.state, 2);
+	assert.deepEqual(ctx.web.listProviders().search.map(({ id }) => id), ["dsh-web-search"]);
 	passed.push("packed plugin import, schema validation, activation and provider registration");
 	assert.ok(routes.has("/dsh-web-search/usage"));
 	passed.push("usage route registration with the Host web server seam");
@@ -117,7 +125,52 @@ try {
 		assert.equal(await ctx.web.searchReady("deepseek-account"), false);
 		passed.push("DeepSeek account readiness uses the pending route and real dispatch uses its account header");
 	}
+	assert.equal(requests.filter(({ url }) => url === parallelEndpoint).length, 0);
+	await update({ provider: "parallel", maxResults: 2, tavilyApiKey: "unused-fixture-key" });
+	const before = { requests: requests.length, descriptions, resolutions };
+	assert.equal(await ctx.web.searchReady("other"), true);
+	assert.equal(requests.length, before.requests);
+	const parallel = await ctx.web.search({ query: "public documentation", llmProvider: "deepseek-account" });
+	assert.equal(parallel.sources.length, 2);
+	assert.equal(parallel.sources[0].snippet, "snippet1");
+	assert.equal(requests.length, before.requests + 1);
+	assert.equal(requests.at(-1).url, parallelEndpoint);
+	assert.equal(originalHeader(requests.at(-1).init.headers, "user-agent"), "dsh-web-search-plugin (+https://github.com/X-C1811/dsh-web-search-plugin)");
+	assert.equal(originalHeader(requests.at(-1).init.headers, "authorization"), null);
+	assert.equal(originalHeader(requests.at(-1).init.headers, "x-dsh-auth-token"), null);
+	assert.equal(descriptions, before.descriptions);
+	assert.equal(resolutions, before.resolutions);
+	passed.push("explicit Parallel pin searches once with attribution; readiness and search need no credentials");
+
+	const routed = [];
+	defaultsFiber = await ctx.plugin({
+		inject: ["web"],
+		apply(ctx) {
+			for (const id of ["deepseek-official", "deepseek-search-api"]) {
+				ctx.web.registerSearchProvider({
+					id,
+					available: () => true,
+					search: async () => { routed.push(id); return { sources: [], truncated: false }; }
+				});
+			}
+		}
+	});
+	webFiber.update({ fetchProvider: "http" });
+	await webFiber.await();
+	await defaultsFiber.await();
+	assert.equal(await ctx.web.searchReady("deepseek-account"), true);
+	await ctx.web.search({ query: "follow account route", llmProvider: "deepseek-account" });
+	await ctx.web.search({ query: "follow other route", llmProvider: "other" });
+	await ctx.web.search({ query: "outside a conversation" });
+	webFiber.update({ searchProvider: "deepseek-search-api", fetchProvider: "http" });
+	await webFiber.await();
+	await defaultsFiber.await();
+	await ctx.web.search({ query: "explicit API pin", llmProvider: "deepseek-account" });
+	assert.deepEqual(routed, ["deepseek-official", "deepseek-search-api", "deepseek-search-api", "deepseek-search-api"]);
+	assert.equal(requests.length, before.requests + 1);
+	passed.push("follow mode and explicit host provider pins make no Parallel requests");
 } finally {
+	if (defaultsFiber) await defaultsFiber.dispose();
 	if (pluginFiber) await pluginFiber.dispose();
 	if (webFiber) await webFiber.dispose();
 	globalThis.fetch = originalFetch;

@@ -101,7 +101,7 @@ function setupClient(options = {}) {
 		remote: {
 			$on: () => () => {},
 			credentials: {
-				describe: async () => ({ ok: true, value: { DEEPSEEK_API_KEY: { configured: true, writable: true } } }),
+				describe: options.credentialDescribe ?? (async () => ({ ok: true, value: { DEEPSEEK_API_KEY: { configured: true, writable: true } } })),
 				set: options.credentialSet ?? (async () => { throw new Error("write rejected"); })
 			}
 		},
@@ -152,6 +152,48 @@ test("following the conversation model leaves searchProvider unset and carries D
 	assert.equal(c.legacy.value.maxUses, 7);
 	assert.equal(c.legacy.value.baseURL, "https://messages.test/anthropic/v1");
 	assert.equal(c.legacy.value.apiKeyEnv, "DEEPSEEK_API_KEY");
+	c.stop();
+});
+
+test("Parallel with local fetch skips credential lookups until API fetch is selected", () => {
+	const lookups = [];
+	const c = card({
+		provider: "parallel",
+		credentialDescribe: async refs => { lookups.push([...refs]); return { ok: true, value: {} }; }
+	});
+	assert.deepEqual(lookups, []);
+	c.edit("ws-fetch-provider", "deepseek-fetch-api");
+	assert.deepEqual(lookups, [["DEEPSEEK_API_KEY"]]);
+	c.stop();
+});
+
+test("Parallel can be pinned and switched back to follow mode without saving keys or fetch settings", async () => {
+	const credentials = [];
+	const c = card({
+		scopes: { web: {
+			value: { searchProvider: undefined, fetchProvider: "deepseek-fetch-api" },
+			base: { fetchProvider: "http" }
+		} },
+		credentialSet: async (...args) => { credentials.push(args); return { ok: true }; }
+	});
+	const provider = () => c.nodes().find(node => node.props?.id === "ws-provider");
+	assert.equal(provider().props.value, "__auto__");
+	assert.ok(c.nodes().some(node => node.type === "option" && node.props.value === "parallel"));
+	c.edit("ws-provider", "parallel");
+	assert.equal(provider().props.value, "parallel");
+	assert.ok(c.nodes().includes("providerParallelHint"));
+	assert.ok(c.nodes().some(node => node.props?.id === "ws-max"));
+	assert.ok(!c.nodes().some(node => node.props?.id?.startsWith("ws-parallel-")));
+	assert.equal(c.web.value.searchProvider, undefined);
+	await c.save();
+	assert.equal(c.values.provider, "parallel");
+	assert.equal(c.web.value.searchProvider, "dsh-web-search");
+	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	c.edit("ws-provider", "__auto__");
+	await c.save();
+	assert.equal(c.web.value.searchProvider, undefined);
+	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	assert.deepEqual(credentials, []);
 	c.stop();
 });
 
