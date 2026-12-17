@@ -23,17 +23,20 @@ test("prefixed fields preserve legacy values and respect explicit empty/false ov
 	assert.equal(current.scavioCountry, "cn");
 });
 
-async function loadModule(file, fetchImpl, environment = {}, now = () => Date.now(), extraMocks = {}, processEnvironment = {}) {
+async function loadModule(file, fetchImpl, environment = {}, now = () => Date.now(), extraMocks = {}, processEnvironment = {}, globals = {}) {
 	class WebError extends Error {
 		constructor(message, code, options) { super(message, options); this.code = code; }
 	}
 	const context = vm.createContext({
 		URL,
 		URLSearchParams,
+		AbortSignal,
+		TextDecoderStream,
 		fetch: fetchImpl,
 		Date: class extends Date { static now() { return now(); } },
 		process: { env: processEnvironment },
-		setTimeout: () => 1
+		setTimeout: () => 1,
+		...globals
 	});
 	const shared = {
 		apiKeyReady: async (options) => (options.apiKey?.length ?? 0) > 0 || await options.apiKeyReady?.() === true,
@@ -55,6 +58,7 @@ async function loadModule(file, fetchImpl, environment = {}, now = () => Date.no
 	const mocks = {
 		"@deepseek-ai/dsh-credentials": { credentialRef: (name) => name },
 		"./config.js": { SUPPLIER_CONFIG_ALIASES, resolveSupplierConfig },
+		"./parallel.js": { ParallelSearchProvider: class {} },
 		"@deepseek-ai/dsh-web": { WebError },
 		"@deepseek-ai/dsh-launch-environment": { launchEnvironmentOf: () => ({ get: (key) => environment[key] === undefined ? undefined : { value: environment[key] } }) },
 		"undici": { ProxyAgent: class ProxyAgent {} },
@@ -78,6 +82,154 @@ async function loadModule(file, fetchImpl, environment = {}, now = () => Date.no
 	await module.evaluate();
 	return module.namespace;
 }
+
+test("Parallel sends one anonymous, attributed MCP request and caps deduplicated sources", async () => {
+	const results = [
+		{ url: "https://source.test/1", title: "One", excerpts: ["first", null, "second"], publish_date: "2026-10-01" },
+		{ url: "https://source.test/1" },
+		{ url: "file:///tmp/local" },
+		{ url: "https://source.test/2", excerpts: ["third"] },
+		{ url: "https://source.test/3" }
+	];
+	const calls = [];
+	const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async (url, init) => {
+		calls.push({ url, init });
+		return Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { results } } });
+	}, {}, () => Date.now(), {}, { PARALLEL_API_KEY: "ignored-fixture-key" });
+	let limit = 2;
+	const provider = new ParallelSearchProvider(() => limit);
+	assert.equal(provider.available(), true);
+	assert.equal(await provider.ready(), true);
+	assert.equal(calls.length, 0);
+	const result = await provider.search({ query: "public documentation", maxResults: 10, llmProvider: "deepseek-account" });
+	assert.equal(calls.length, 1);
+	const [{ url, init }] = calls;
+	assert.equal(url, "https://mcp.parallel.ai/mcp");
+	assert.equal(init.method, "POST");
+	assert.equal(init.redirect, "error");
+	assert.deepEqual([...new Headers(init.headers)], [
+		["accept", "application/json, text/event-stream"],
+		["content-type", "application/json"],
+		["user-agent", "dsh-web-search-plugin (+https://github.com/X-C1811/dsh-web-search-plugin)"]
+	]);
+	const request = JSON.parse(init.body);
+	assert.equal(request.method, "tools/call");
+	assert.equal(request.params.name, "web_search");
+	assert.deepEqual(Object.keys(request.params.arguments).sort(), ["objective", "search_queries"]);
+	assert.deepEqual(request.params.arguments.search_queries, ["public documentation"]);
+	assert.deepEqual(JSON.parse(JSON.stringify(result)), {
+		sources: [
+			{ url: "https://source.test/1", title: "One", snippet: "first\n\nsecond", publishedAt: "2026-10-01" },
+			{ url: "https://source.test/2", snippet: "third" }
+		],
+		truncated: true
+	});
+	limit = 4;
+	assert.equal((await provider.search({ query: "public documentation", maxResults: 1 })).sources.length, 1);
+	assert.equal((await provider.search({ query: "public documentation" })).truncated, false);
+});
+
+test("Parallel reads a multiline SSE reply after notifications and releases the open stream", async () => {
+	const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: {
+		content: [{ type: "text", text: JSON.stringify({ results: [{ url: "https://source.test/" }] }) }]
+	} }, null, 2);
+	const frames = ': keepalive\r\n\r\ndata: {"jsonrpc":"2.0","method":"notifications/message"}\r\n\r\n'
+		+ 'data: {"jsonrpc":"2.0","id":2,"result":{}}\r\n\r\n'
+		+ reply.split("\n").map(line => `data: ${line}\r\n`).join("") + "\r\n";
+	let cancelled = false;
+	const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async () => {
+		const bytes = new TextEncoder().encode(frames);
+		const stream = new ReadableStream({
+			start(controller) {
+				controller.enqueue(bytes.slice(0, 17));
+				controller.enqueue(bytes.slice(17, -1));
+				controller.enqueue(bytes.slice(-1));
+			},
+			cancel() { cancelled = true; }
+		});
+		return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+	});
+	const provider = new ParallelSearchProvider(() => 8);
+	const result = await provider.search({ query: "public documentation" });
+	assert.equal(result.sources[0].url, "https://source.test/");
+	assert.equal(cancelled, true);
+});
+
+test("Parallel surfaces HTTP, RPC, tool and malformed replies without retry or failover", async () => {
+	const replies = [
+		[new Response("unavailable", { status: 503 }), /HTTP 503/],
+		[Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32602, message: "invalid params" } }), /rejected/],
+		[Response.json({ jsonrpc: "2.0", id: 1, result: { isError: true } }), /rejected/],
+		[Response.json({ jsonrpc: "2.0", id: 2, result: {} }), /invalid MCP reply/],
+		[Response.json({ jsonrpc: "2.0", id: 1, result: {} }), /invalid results/],
+		[new Response("not JSON"), /invalid JSON/]
+	];
+	let calls = 0;
+	const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async () => replies[calls++][0]);
+	const provider = new ParallelSearchProvider(() => 8);
+	for (const [, message] of replies) {
+		await assert.rejects(provider.search({ query: "public documentation" }), { code: "WEB_PROVIDER_ERROR", message });
+	}
+	assert.equal(calls, replies.length);
+});
+
+test("Parallel honors Retry-After seconds and HTTP dates without automatic retries", async () => {
+	let now = Date.UTC(2026, 11, 17);
+	const later = new Date(now + 5_000).toUTCString();
+	const replies = [
+		new Response(null, { status: 429, headers: { "retry-after": "2" } }),
+		new Response(null, { status: 503, headers: { "retry-after": later } }),
+		Response.json({ jsonrpc: "2.0", id: 1, result: { structuredContent: { results: [] } } })
+	];
+	let calls = 0;
+	const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async () => replies[calls++], {}, () => now);
+	const provider = new ParallelSearchProvider(() => 8);
+	const request = { query: "public documentation" };
+	await assert.rejects(provider.search(request), { code: "WEB_PROVIDER_ERROR", message: /free rate limit.*2s/ });
+	await assert.rejects(provider.search(request), { code: "WEB_PROVIDER_ERROR", message: /Try again in 2s/ });
+	assert.equal(calls, 1);
+	now += 2_000;
+	await assert.rejects(provider.search(request), { code: "WEB_PROVIDER_ERROR", message: /HTTP 503.*3s/ });
+	await assert.rejects(provider.search(request), { code: "WEB_PROVIDER_ERROR", message: /Try again in 3s/ });
+	assert.equal(calls, 2);
+	now += 3_000;
+	assert.equal((await provider.search(request)).sources.length, 0);
+	assert.equal(calls, 3);
+});
+
+test("Parallel cancellation and timeout cover the body as well as dispatch", async () => {
+	const caller = new AbortController();
+	const timeout = new AbortController();
+	let calls = 0;
+	const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async (_url, { signal }) => {
+		calls++;
+		return new Response(new ReadableStream({
+			start(controller) {
+				signal.addEventListener("abort", () => controller.error(signal.reason), { once: true });
+			}
+		}));
+	}, {}, () => Date.now(), {}, {}, {
+		AbortSignal: {
+			any: AbortSignal.any,
+			timeout(ms) {
+				assert.equal(ms, 25_000);
+				return timeout.signal;
+			}
+		}
+	});
+	const provider = new ParallelSearchProvider(() => 8);
+	const request = { query: "public documentation" };
+	const pending = provider.search(request, caller.signal);
+	await new Promise(setImmediate);
+	caller.abort();
+	await assert.rejects(pending, { code: "WEB_ABORTED" });
+	await assert.rejects(provider.search(request, caller.signal), { code: "WEB_ABORTED" });
+	assert.equal(calls, 1);
+	const stalled = provider.search(request);
+	await new Promise(setImmediate);
+	timeout.abort(new DOMException("expired", "TimeoutError"));
+	await assert.rejects(stalled, { code: "WEB_PROVIDER_ERROR", message: /timed out/ });
+});
 
 test("an inactive engine's invalid credential reference cannot break the selected engine", async () => {
 	const field = { default() { return this; }, volatile() { return this; }, role() { return this; }, step() { return this; }, min() { return this; }, max() { return this; } };

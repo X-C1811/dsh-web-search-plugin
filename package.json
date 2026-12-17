@@ -1,7 +1,7 @@
 {
   "name": "dsh-web-search-plugin",
   "version": "0.8.1-rc.2",
-  "description": "Web search and retrieval settings for DeepSeek Harness: DeepSeek Search API, Messages, eight search backends, local HTTP and DeepSeek Fetch API",
+  "description": "Web search and retrieval settings for DeepSeek Harness: DeepSeek Search API, Messages, nine search backends, local HTTP and DeepSeek Fetch API",
   "icon": "./assets/icon.svg",
   "keywords": [
     "dsh-plugin",
@@ -57,7 +57,7 @@
     }
   },
   "scripts": {
-    "check": "node --check lib/config.js && node --check lib/index.js && node --check lib/client.js && node --check lib/shared.js && node --check lib/providers.js && node --check lib/rest.js && node --check lib/tavily.js && node --check lib/brave.js && node --check lib/deepseek.js && node --check lib/usage.js",
+    "check": "node --check lib/config.js && node --check lib/index.js && node --check lib/client.js && node --check lib/shared.js && node --check lib/providers.js && node --check lib/rest.js && node --check lib/parallel.js && node --check lib/tavily.js && node --check lib/brave.js && node --check lib/deepseek.js && node --check lib/usage.js",
     "test": "node --experimental-vm-modules --test test/*.test.mjs"
   },
   "dependencies": {
