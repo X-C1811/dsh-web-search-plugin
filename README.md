@@ -2,13 +2,13 @@
 
 English | [中文](./README.zh.md)
 
-A web search plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) that gives your agent more search options through Harness's existing `web_search` tool. **Settings → Web search** contains two independent sections: **Web search provider** (ten choices) and **Web fetch provider** (local fetch or DeepSeek Fetch API), with one Save action.
+A web search plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (DSH) that gives your agent more search options through Harness's existing `web_search` tool. **Settings → Web search** contains two independent sections: **Web search provider** and **Web fetch provider** (local fetch or DeepSeek Fetch API), with one Save action.
 
 ## Why use this plugin?
 
-- **Avoid an extra DeepSeek model call when you pick a direct engine.** DeepSeek Search API and the eight third-party backends call search APIs directly instead of DeepSeek's official model-backed search endpoint. This avoids the additional DeepSeek model token usage for that search request. (Your conversation and the model's processing of search results still use tokens, and search providers may charge their own fees or credits.)
+- **Avoid an extra DeepSeek model call when you pick a direct engine.** DeepSeek Search API and the nine third-party backends call their search services directly instead of DeepSeek's official model-backed search endpoint. This avoids the additional DeepSeek model token usage for that search request. (Your conversation and the model's processing of search results still use tokens, and search providers may charge their own fees or credits.)
 - **Configure everything in a settings card.** Switch engines, enter keys, and adjust result limits in **Settings → Web search**, then save. Changes take effect on the next search without restarting the plugin or editing YAML.
-- **Choose the search service that fits your needs.** Use Google results through Serper, semantic search through Exa, or a self-hosted SearXNG instance. Tavily's keyless mode lets you try search without an account or API key.
+- **Choose the search service that fits your needs.** Use Google results through Serper, semantic search through Exa, or a self-hosted SearXNG instance. Parallel and Tavily's keyless mode let you try search without an account or API key.
 - **Keep existing engines and settings.** DeepSeek server-side search (Messages) and third-party engines remain available. Search and fetch are selected independently; see [Disable or uninstall](#disable-or-uninstall) before removing saved provider overrides.
 
 **The default is to follow the conversation model**, matching DSH `0.2.2-rc.5`: no search provider is pinned, and the Host picks one per model route. DeepSeek model requests use **DeepSeek server-side search** (`deepseek-official`: no per-search charge, but each search sends a Messages request and spends model tokens); every other model and searches outside a model request use **DeepSeek Search API** (`deepseek-search-api`: billed per search, no auxiliary model turn). Pin any engine in the card to apply it to every model.
@@ -18,6 +18,7 @@ A web search plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepse
 - **DeepSeek Search API** — Reuses rc.2's official `deepseek-search-api`. Direct `/v1/tools/search` requests without an auxiliary model turn. Its `count` is 1–50 (default 10), further bounded by the calling tool; it does not use this plugin's `maxResults`.
 - **DeepSeek server-side search** — Uses DeepSeek's Anthropic-compatible Messages API with the native search tool type `web_search_20250305`. Models on the account route use the signed-in account; every other request uses `DEEPSEEK_API_KEY`. Each search sends a model request: there is no per-search charge, but it may incur model invocation charges.
 - **Tavily** — Supports `keyless` access (free, rate-limited, no account required) or `keyed` access (`TAVILY_API_KEY`, Bearer token). The settings card shows a quota bar in keyed mode.
+- **Parallel** offers [keyless web search](https://docs.parallel.ai/integrations/mcp/quickstart) with a free, rate-limited tier. Select **Parallel** and save to send search queries to Parallel.
 - **Brave Search** — Calls `GET https://api.search.brave.com/res/v1/web/search` with the `X-Subscription-Token` header (credential name: `BRAVE_API_KEY`). Each search is one HTTP request and does not consume a model turn. The settings card displays Capacity and monthly quota from response headers.
 - **Serper** — Google results via `POST /search`, using the `X-API-KEY` header (credential name: `SERPER_API_KEY`).
 - **SerpApi** — Calls `GET /search.json` with the key in the query string (`api_key=`; credential name: `SERPAPI_API_KEY`).
@@ -34,7 +35,7 @@ For DuckDuckGo results, choose a SearXNG instance that aggregates DuckDuckGo. Du
 - Compatibility covers `0.2.x` from `0.2.2-rc.5` (including `0.2.3-alpha.2`), `0.3.x`, and numbered `0.4.0` alphas from `0.4.0-alpha.1`. The `0.4.0` integration checks use the published dependencies of `0.4.0-alpha.1`. `0.2.1-rc.2`, `0.2.2-alpha.3`, and `0.2.2-rc.4` cannot select a search provider by model route, so follow mode cannot work there.
 - From `0.2.3-alpha` on, follow mode's DeepSeek route needs the `deepseekAuth` service, which the base composition's `deepseek-auth` row provides. A profile that prunes that row leaves `deepseek-official` unregistered, and DeepSeek routes then fail with `WEB_PROVIDER_AMBIGUOUS`.
 - DSH `0.2.2` RC requires Node.js `>=24.9.0`. The plugin itself still declares `^22.19.0` or `>=24.0.0`.
-- Hosts with tool readiness checks hide the plugin's search tool when required credentials are missing. Tavily keyless and SearXNG remain usable without a key. DeepSeek server-side search reads the route the search request carries (`llmProvider`); readiness does not validate keys over the network.
+- Hosts with tool readiness checks hide the plugin's search tool when required credentials are missing. Parallel, Tavily keyless, and SearXNG remain usable without a key. DeepSeek server-side search reads the route the search request carries (`llmProvider`); readiness does not validate keys over the network.
 - pnpm, used by `dsh plugin` to install the plugin into a profile
 
 ## Installation
@@ -48,8 +49,8 @@ dsh plugin --profile web add dsh-web-search-plugin
 After installation, configure the plugin in the Harness Web UI:
 
 1. Open **Settings → Web search** and find the plugin's settings card. The sidebar's **Plugins** page controls whether the bundle is enabled; engine settings live in this card.
-2. Choose a search engine. The default is **follow the conversation model**; you can also pin DeepSeek Search API, DeepSeek server-side search, Tavily, Brave, Serper, SerpApi, Exa, SearXNG, Scavio, or Firecrawl.
-3. Enter the engine's API key if required. Engines that require a key show “Get API key ↗”, which opens the official dashboard. For Tavily without a key, choose `keyless`; for SearXNG, set an instance URL with JSON search enabled. These two keyless options do not show a key dashboard link. Existing credentials can be reused, such as `BRAVE_API_KEY` for Brave.
+2. Choose a search engine. The default is **follow the conversation model**; you can also pin DeepSeek Search API, DeepSeek server-side search, Tavily, Parallel, Brave, Serper, SerpApi, Exa, SearXNG, Scavio, or Firecrawl.
+3. Enter the engine's API key if required. Engines that require a key show “Get API key ↗”, which opens the official dashboard. Parallel works without extra setup. For keyless Tavily, choose `keyless`. For SearXNG, set an instance URL with JSON search enabled. Existing credentials can be reused, such as `BRAVE_API_KEY` for Brave.
 4. Under **Web fetch provider**, independently select local fetch (default) or DeepSeek Fetch API.
 5. Adjust parameters and click **Save** at the bottom. Unsaved changes remain drafts; the next operation uses the saved settings.
 
@@ -81,8 +82,8 @@ The tables below describe the backends this plugin dispatches; official Search A
 
 | Key | Default | Meaning and scope |
 |---|---|---|
-| `provider` | `deepseek-search-api` | The card's engine choice. **Follow the conversation model** writes `deepseek-official` and leaves the actual selection to the Host per model route; a pinned engine is `deepseek-search-api` (reuses the in-box provider), `deepseek-official` (server-side search), `tavily`, `brave`, `serper`, `serpapi`, `exa`, `searxng`, `scavio`, or `firecrawl`. Each request uses only the selected backend, with no automatic failover on error. Unknown values fall back to DeepSeek server-side search |
-| `maxResults` | `8` | Maximum returned sources for this plugin's backends (excluding the official Search API), from 1–20, also capped by the caller's `request.maxResults`. SearXNG and Scavio send no request-level count parameter; their results are truncated after retrieval and URL deduplication. The upstream response determines how many results are actually available |
+| `provider` | `deepseek-search-api` | The card's engine choice. **Follow the conversation model** writes `deepseek-official` and leaves the actual selection to the Host per model route; a pinned engine is `deepseek-search-api` (reuses the in-box provider), `deepseek-official` (server-side search), `tavily`, `parallel`, `brave`, `serper`, `serpapi`, `exa`, `searxng`, `scavio`, or `firecrawl`. Each request uses only the selected backend, with no automatic failover on error. Unknown values fall back to DeepSeek server-side search |
+| `maxResults` | `8` | Maximum returned sources for this plugin's backends (excluding the official Search API), from 1–20, also capped by the caller's `request.maxResults`. Parallel, SearXNG, and Scavio send no request-level count parameter; their results are truncated after retrieval and URL deduplication. The upstream response determines how many results are actually available |
 
 ### Keys and credential references
 
@@ -101,7 +102,7 @@ The tables below describe the backends this plugin dispatches; official Search A
 
 All literal fields default to an empty string. A manually configured nonempty literal key takes priority. Otherwise, the plugin resolves the reference through **the credentials service → the Harness launching environment → process environment variables**, in that order. `*ApiKeyEnv` holds a reference name, not the key itself; the card requires names matching `[A-Za-z_][A-Za-z0-9_]*`.
 
-Official DeepSeek account sessions (provider: `deepseek-account`) first try an account token authorized for the endpoint by the account service. If no token is obtained, search uses the API key path above. Tavily `keyless` and SearXNG search requests require no API key. Configuring a Tavily key does not automatically select `keyed`; choose that mode explicitly. The current SearXNG backend has no instance-token or custom authentication-header setting.
+Official DeepSeek account sessions (provider: `deepseek-account`) first try an account token authorized for the endpoint by the account service. If no token is obtained, search uses the API key path above. Parallel, Tavily `keyless`, and SearXNG search requests require no API key. Configuring a Tavily key does not automatically select `keyed`; choose that mode explicitly. The current SearXNG backend has no instance-token or custom authentication-header setting.
 
 Credential writes and profile configuration saves happen in separate steps. Failed saves retain the draft, but successfully written credentials are not automatically rolled back. Prefer the card for everyday key management to avoid storing plaintext literals in configuration files.
 
@@ -247,7 +248,7 @@ The same checks for manually added overrides apply after uninstallation. Explici
 
 ## How it works
 
-The plugin registers a single `WebSearchProvider` with the stable ID `dsh-web-search` through `ctx.web`, following the same provider contract as `@deepseek-ai/dsh-web-search-deepseek` (`inject: ['web']` and `ctx.web.registerSearchProvider`). The eight third-party engines share this provider; DeepSeek server-side search runs through the in-box `deepseek-official` provider, with this plugin only owning its parameters and migration. Results are normalized to `WebSearchResult` (optional `content` and `sources[]`) and deduplicated by URL. All configuration fields use `volatile()`, so saved settings are read without restarting the plugin.
+The plugin registers a single `WebSearchProvider` with the stable ID `dsh-web-search` through `ctx.web`, following the same provider contract as `@deepseek-ai/dsh-web-search-deepseek` (`inject: ['web']` and `ctx.web.registerSearchProvider`). The nine third-party engines share this provider; DeepSeek server-side search runs through the in-box `deepseek-official` provider, with this plugin only owning its parameters and migration. Results are normalized to `WebSearchResult` (optional `content` and `sources[]`) and deduplicated by URL. All configuration fields use `volatile()`, so saved settings are read without restarting the plugin.
 
 This package is a **bundle**. The `dsh.bundle.patch` declaration points to `cordis.patch.yml`, which adds the Host entry, leaves `web.searchProvider` unset (follow the conversation model), and disables the `ui-settings-web-search` settings page while the bundle is enabled. That page edits the same `web` / `web-deepseek-api` seams as this plugin, so keeping both would leave two entry points for one configuration. The in-box `web-search-deepseek` provider stays registered: follow mode and DeepSeek server-side search run through it, and this plugin's `deepseek-official` engine value only survives for migrating old pins. Disabling the entire bundle removes this patch layer; disabling only its Host entry does not. Without a bundle declaration, `dsh plugin add` only adds the dependency and does not mount the plugin.
 
@@ -256,6 +257,7 @@ This package is a **bundle**. The `dsh.bundle.patch` declaration points to `cord
   - **Tavily** — Calls `POST {tavilyBaseURL}/search`. Keyless mode sends `x-tavily-access-mode: keyless`; keyed mode sends `authorization: Bearer <key>` and requests `include_usage` for credits.
   - **Brave** — Calls `GET {braveBaseURL}?q=&count=` with the `x-subscription-token` header. Does not append custom session events.
   - **The other six REST engines** — Follow their metadata entries' `method`, `auth`, and `params` definitions.
+- **Parallel** uses `web_search` at `https://mcp.parallel.ai/mcp`. The result limit is applied locally. The plugin makes one request per search, uses no credentials, and honors `Retry-After` on HTTP 429 and 503.
 - Non-2xx responses map to `WEB_PROVIDER_ERROR`; caller cancellation maps to `WEB_ABORTED`; missing credentials map to `WEB_PROVIDER_CREDENTIAL_MISSING`.
 
 ## Repository layout
@@ -264,8 +266,9 @@ This package is a **bundle**. The `dsh.bundle.patch` declaration points to `cord
 lib/config.js      Supplier field naming and legacy configuration resolution
 lib/index.js       Host plugin: volatile Config, metadata-based provider dispatch, quota routes
 lib/deepseek.js    DeepSeek backend: Anthropic Messages, web_search_20250305, account tokens
-lib/providers.js   Static metadata: requests/auth/responses/API key links for 8 REST providers (plus DeepSeek in deepseek.js, for 9 backends total)
+lib/providers.js   Static metadata: requests/auth/responses/API key links for 8 REST providers
 lib/rest.js        Shared REST backend: metadata-driven requests and response normalization, including Tavily/Brave quota and rate-limit hooks
+lib/parallel.js    Keyless Parallel Search MCP backend
 lib/tavily.js      Dedicated Tavily backend and option parsing (current dispatch uses the shared REST backend)
 lib/brave.js       Dedicated Brave backend and option parsing (current dispatch uses the shared REST backend)
 lib/usage.js       Local Tavily/Brave usage cache and /usage reconciliation
