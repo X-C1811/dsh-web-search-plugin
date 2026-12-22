@@ -74,7 +74,7 @@ Recommended and installed default: **DeepSeek Search API + local fetch**. Search
 
 See [official billing](https://api-docs.deepseek.com/zh-cn/guides/search/#计费) for current successful-request prices and conditions. Estimated costs are not presented as an actual bill.
 
-Save writes credentials, then engine/API parameters, then the edited search/retrieval selections in a single `web` mutation. Each namespace has its own revision: this is not a transaction across namespaces. A later refusal leaves accepted writes in place, reports possible partial saving, and retains the draft for review and retry. Editing is locked during saving; Discard never writes settings.
+Save writes credentials, then engine/API parameters, then the edited search/retrieval selections in a single `web` mutation. Each namespace has its own revision: this is not a transaction across namespaces. A later refusal leaves accepted writes in place, reports possible partial saving, and retains the draft for review and retry. Because searches read the engine from this plugin's namespace, a plugin write that already landed is rolled back when a later namespace refuses the save, so the refused engine never serves queries; if that rollback is itself refused, the page names the engine searches now reach. Editing is locked during saving; Discard never writes settings.
 
 The tables below describe the backends this plugin dispatches; official Search API configuration is described above.
 
