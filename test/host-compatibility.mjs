@@ -58,7 +58,14 @@ globalThis.fetch = async (input, init) => {
 	requests.push({ url, init });
 	const sources = [1, 2, 3].map((n) => ({ url: `https://source.test/${n}`, title: `source${n}`, content: `snippet${n}` }));
 	if (url === parallelEndpoint) {
-		const { id } = JSON.parse(init.body);
+		const { id, method } = JSON.parse(init.body);
+		if (method === "initialize") {
+			return Response.json(
+				{ jsonrpc: "2.0", id, result: { protocolVersion: "2025-11-25", capabilities: {}, serverInfo: { name: "parallel-mcp", version: "1.0.0" } } },
+				{ headers: { "mcp-session-id": "fixture-session" } }
+			);
+		}
+		if (method === "notifications/initialized") return new Response(null, { status: 202 });
 		return Response.json({ jsonrpc: "2.0", id, result: { structuredContent: {
 			results: sources.map(({ url, title, content }) => ({ url, title, excerpts: [content] }))
 		} } });
@@ -133,14 +140,21 @@ try {
 	const parallel = await ctx.web.search({ query: "public documentation", llmProvider: "deepseek-account" });
 	assert.equal(parallel.sources.length, 2);
 	assert.equal(parallel.sources[0].snippet, "snippet1");
-	assert.equal(requests.length, before.requests + 1);
-	assert.equal(requests.at(-1).url, parallelEndpoint);
-	assert.equal(originalHeader(requests.at(-1).init.headers, "user-agent"), "dsh-web-search-plugin (+https://github.com/X-C1811/dsh-web-search-plugin)");
-	assert.equal(originalHeader(requests.at(-1).init.headers, "authorization"), null);
-	assert.equal(originalHeader(requests.at(-1).init.headers, "x-dsh-auth-token"), null);
+	const lifecycle = requests.slice(before.requests);
+	assert.equal(lifecycle.length, 3);
+	assert.deepEqual(lifecycle.map(({ url }) => url), Array(3).fill(parallelEndpoint));
+	assert.deepEqual(lifecycle.map(({ init }) => JSON.parse(init.body).method), ["initialize", "notifications/initialized", "tools/call"]);
+	for (const [index, { init }] of lifecycle.entries()) {
+		assert.equal(originalHeader(init.headers, "user-agent"), "dsh-web-search-plugin (+https://github.com/X-C1811/dsh-web-search-plugin)");
+		assert.equal(originalHeader(init.headers, "authorization"), null);
+		assert.equal(originalHeader(init.headers, "x-dsh-auth-token"), null);
+		// The handshake negotiates the protocol; later requests echo it with the session.
+		assert.equal(originalHeader(init.headers, "mcp-protocol-version"), index === 0 ? null : "2025-11-25");
+		assert.equal(originalHeader(init.headers, "mcp-session-id"), index === 0 ? null : "fixture-session");
+	}
 	assert.equal(descriptions, before.descriptions);
 	assert.equal(resolutions, before.resolutions);
-	passed.push("explicit Parallel pin searches once with attribution; readiness and search need no credentials");
+	passed.push("explicit Parallel pin runs one MCP lifecycle with attribution; readiness and search need no credentials");
 
 	const routed = [];
 	defaultsFiber = await ctx.plugin({
@@ -167,7 +181,7 @@ try {
 	await defaultsFiber.await();
 	await ctx.web.search({ query: "explicit API pin", llmProvider: "deepseek-account" });
 	assert.deepEqual(routed, ["deepseek-official", "deepseek-search-api", "deepseek-search-api", "deepseek-search-api"]);
-	assert.equal(requests.length, before.requests + 1);
+	assert.equal(requests.length, before.requests + lifecycle.length);
 	passed.push("follow mode and explicit host provider pins make no Parallel requests");
 } finally {
 	if (defaultsFiber) await defaultsFiber.dispose();

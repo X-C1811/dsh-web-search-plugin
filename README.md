@@ -257,7 +257,7 @@ This package is a **bundle**. The `dsh.bundle.patch` declaration points to `cord
   - **Tavily** — Calls `POST {tavilyBaseURL}/search`. Keyless mode sends `x-tavily-access-mode: keyless`; keyed mode sends `authorization: Bearer <key>` and requests `include_usage` for credits.
   - **Brave** — Calls `GET {braveBaseURL}?q=&count=` with the `x-subscription-token` header. Does not append custom session events.
   - **The other six REST engines** — Follow their metadata entries' `method`, `auth`, and `params` definitions.
-- **Parallel** uses `web_search` at `https://mcp.parallel.ai/mcp`. The result limit is applied locally. The plugin makes one request per search, uses no credentials, and honors `Retry-After` on HTTP 429 and 503.
+- **Parallel** uses `web_search` at `https://mcp.parallel.ai/mcp` over the MCP Streamable HTTP transport. Each search runs the `2025-11-25` lifecycle — `initialize`, `notifications/initialized`, then `tools/call` — and sends the negotiated `MCP-Protocol-Version` plus any `Mcp-Session-Id` the server returns. The result limit is applied locally. The plugin uses no credentials and honors `Retry-After` on HTTP 429 and 503.
 - Non-2xx responses map to `WEB_PROVIDER_ERROR`; caller cancellation maps to `WEB_ABORTED`; missing credentials map to `WEB_PROVIDER_CREDENTIAL_MISSING`.
 
 ## Repository layout

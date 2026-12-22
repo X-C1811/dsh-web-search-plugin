@@ -4,7 +4,7 @@
 
 ## [未发布]
 
-- 网页搜索提供方新增 Parallel，选择并保存后可免密钥搜索。免费访问有速率限制。
+- 网页搜索提供方新增 Parallel，选择并保存后可免密钥搜索。免费访问有速率限制。Parallel 请求按 MCP `2025-11-25` Streamable HTTP 生命周期发送：先 `initialize`、再 `notifications/initialized`，最后 `tools/call`，并携带协商得到的协议版本与会话标识。
 
 ## [0.8.2-alpha.1] - 2026-12-24
 

@@ -258,7 +258,7 @@ dsh plugin --profile web remove dsh-web-search-plugin
   - **Tavily** — `POST {tavilyBaseURL}/search`。keyless 发送 `x-tavily-access-mode: keyless`；keyed 发送 `authorization: Bearer <key>`，并带 `include_usage` 回传 credits。
   - **Brave** — `GET {braveBaseURL}?q=&count=`，请求头 `x-subscription-token`。不向 session 追加自定义事件。
   - **其余六种 REST 引擎** — 按各自表的 `method` / `auth` / `params` 约定请求。
-- **Parallel** 使用 `https://mcp.parallel.ai/mcp` 的 `web_search`。结果数量由本插件限制；每次搜索只发一次请求，无需凭据，并遵守 HTTP 429 和 503 响应中的 `Retry-After`。
+- **Parallel** 通过 MCP Streamable HTTP 传输使用 `https://mcp.parallel.ai/mcp` 的 `web_search`。每次搜索按 `2025-11-25` 生命周期依次发送 `initialize`、`notifications/initialized` 和 `tools/call`，并在握手后的请求上带上协商得到的 `MCP-Protocol-Version` 以及服务端返回的 `Mcp-Session-Id`。结果数量由本插件限制；无需凭据，并遵守 HTTP 429 和 503 响应中的 `Retry-After`。
 - 非 2xx 映射为 `WEB_PROVIDER_ERROR`；调用方取消映射为 `WEB_ABORTED`；缺少凭据映射为 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
 ## 仓库布局
