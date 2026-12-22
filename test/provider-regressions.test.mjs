@@ -155,6 +155,35 @@ test("Parallel reads a multiline SSE reply after notifications and releases the 
 	assert.equal(cancelled, true);
 });
 
+/** Event-stream response whose chunks arrive exactly as listed. */
+function eventStream(chunks) {
+	const encoder = new TextEncoder();
+	const stream = new ReadableStream({
+		start(controller) {
+			for (const chunk of chunks) controller.enqueue(encoder.encode(chunk));
+			controller.close();
+		}
+	});
+	return new Response(stream, { headers: { "content-type": "text/event-stream; charset=utf-8" } });
+}
+
+test("Parallel dispatches SSE events on every line ending, including ones split across chunks", async () => {
+	const reply = JSON.stringify({ jsonrpc: "2.0", id: 1, result: { structuredContent: { results: [{ url: "https://sse.test/" }] } } });
+	const layouts = {
+		"LF then CR": [`data: ${reply}\n\r`],
+		"CR then CR": [`data: ${reply}\r\r`],
+		"CRLF then CR": [`data: ${reply}\r\n\r`],
+		"CR ending a chunk completed by LF": [`data: ${reply}\r`, "\n\r\n"],
+		"CR ending a chunk followed by CR": [`: keepalive\r\r\ndata: ${reply}\r`, "\rignored trailing bytes"],
+		"data split across chunks": [`data: ${reply.slice(0, 20)}`, `${reply.slice(20)}\n\n`]
+	};
+	for (const [layout, chunks] of Object.entries(layouts)) {
+		const { ParallelSearchProvider } = await loadModule("lib/parallel.js", async () => eventStream(chunks));
+		const result = await new ParallelSearchProvider(() => 8).search({ query: "public documentation" });
+		assert.equal(result.sources[0]?.url, "https://sse.test/", layout);
+	}
+});
+
 test("Parallel surfaces HTTP, RPC, tool and malformed replies without retry or failover", async () => {
 	const replies = [
 		[new Response("unavailable", { status: 503 }), /HTTP 503/],
