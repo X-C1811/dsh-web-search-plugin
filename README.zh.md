@@ -2,13 +2,13 @@
 
 [English](./README.md) | 中文
 
-为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 Agent 提供更多联网搜索选择，沿用 Harness 原有的 `web_search` 工具。在 **设置 → 网页搜索** 一个入口中，分为 **网页搜索提供方**（10 个选项）和 **网页获取提供方**（本机直接获取 或 DeepSeek Fetch API），独立选择后统一保存。
+为 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)（DSH）的 Agent 提供更多联网搜索选择，沿用 Harness 原有的 `web_search` 工具。在 **设置 → 网页搜索** 一个入口中，分为 **网页搜索提供方** 和 **网页获取提供方**（本机直接获取 或 DeepSeek Fetch API），独立选择后统一保存。
 
 ## 为什么使用本插件？
 
-- **减少搜索时额外的 DeepSeek 模型调用。** 新版 DeepSeek Search API 和 8 个第三方后端直接请求搜索 API，不经过 DeepSeek 官方的模型搜索接口，因此不会产生该次搜索请求额外的 DeepSeek 模型 token 消耗。（对话本身和模型读取搜索结果仍会消耗 token，搜索服务也可能单独收取费用或扣除额度。）
+- **减少搜索时额外的 DeepSeek 模型调用。** 新版 DeepSeek Search API 和 9 个第三方后端直接请求搜索服务，不经过 DeepSeek 官方的模型搜索接口，因此不会产生该次搜索请求额外的 DeepSeek 模型 token 消耗。（对话本身和模型读取搜索结果仍会消耗 token，搜索服务也可能单独收取费用或扣除额度。）
 - **在设置卡片中完成配置。** 在 **设置 → 网页搜索** 中切换搜索与获取提供方、填写密钥、调整结果数量，保存后下一次搜索即可生效，无需重启插件或编辑 YAML。
-- **按需求选择搜索服务。** 可以通过 Serper 获取 Google 结果，使用 Exa 进行语义搜索，或接入自建 SearXNG。Tavily 的 keyless 模式无需账号和 API key，方便先体验。
+- **按需求选择搜索服务。** 可以通过 Serper 获取 Google 结果，使用 Exa 进行语义搜索，或接入自建 SearXNG。Parallel 和 Tavily 的免密钥模式无需账号和 API key，方便先体验。
 - **对齐官方配置项。** 提供方名称、说明文字和默认值与 DSH 自带的 **网页搜索与获取** 页面一致：默认跟随会话模型，抓取默认由本机直接获取。
 - **保留已有引擎与设置。** DeepSeek 服务端搜索（Messages）和第三方引擎继续可用，搜索与获取独立选择；移除已保存的提供方覆盖前，请参考[停用或卸载](#停用或卸载)。
 
@@ -19,6 +19,7 @@
 - **DeepSeek Search API（非 DeepSeek 模型的默认）** — 复用 DSH 官方 `deepseek-search-api`，直接请求 `/v1/tools/search`，无辅助模型轮次。结果数使用官方 `count`（1–50，默认 10），计费方由官方 `searchBilling`（自动 / 账号 / API Key，默认自动）决定。不读取本插件的 `maxResults`。
 - **DeepSeek 服务端搜索** — 使用 DeepSeek 的 Anthropic 兼容 Messages API，原生搜索工具类型为 `web_search_20250305`，账号模型发起的请求用已登录账号，其他请求用 `DEEPSEEK_API_KEY`。每次搜索会发起模型请求：搜索不按次收费，但可能产生模型调用费用。
 - **Tavily** — `keyless`（免费、限流、无需账号）或 `keyed`（`TAVILY_API_KEY`，Bearer token）。keyed 会在设置卡显示额度进度条。
+- **Parallel** 提供 [免密钥网页搜索](https://docs.parallel.ai/integrations/mcp/quickstart)，免费使用，有速率限制。选择 **Parallel** 并保存后，搜索词会发送给 Parallel。
 - **Brave Search** — `GET https://api.search.brave.com/res/v1/web/search`，请求头 `X-Subscription-Token`（凭据名 `BRAVE_API_KEY`）。一次搜索就是一次 HTTP 请求，不走模型轮次；设置卡按响应头展示 Capacity / 月配额。
 - **Serper** — Google 结果（`POST /search`，头 `X-API-KEY`，凭据名 `SERPER_API_KEY`）。
 - **SerpApi** — `GET /search.json`，key 走 query（`api_key=`），凭据名 `SERPAPI_API_KEY`。
@@ -35,7 +36,7 @@
 - 兼容范围包括从 `0.2.2-rc.5` 起的 `0.2.x`（含 `0.2.3-alpha.2`）、`0.3.x`，以及从 `0.4.0-alpha.1` 起的 `0.4.0` 编号 alpha 版本。`0.4.0` 系列的隔离验证使用 `0.4.0-alpha.1` 的实际发布依赖。`0.2.1-rc.2`、`0.2.2-alpha.3` 与 `0.2.2-rc.4` 没有按模型路由选择搜索提供方的能力，无法支持跟随模式。
 - `0.2.3-alpha` 起跟随模式的 DeepSeek 路由依赖 `deepseekAuth` 服务（由 base 组合的 `deepseek-auth` 行提供）；profile 若裁剪该行，`deepseek-official` 不会注册，DeepSeek 路由会以 `WEB_PROVIDER_AMBIGUOUS` 失败。
 - DSH `0.2.2` 的 RC 要求 Node.js `>=24.9.0`；插件本身仍声明 `^22.19.0` 或 `>=24.0.0` 的运行范围。
-- 支持工具就绪检查的 Host 会在缺少所需凭据时隐藏插件搜索工具；Tavily keyless 与 SearXNG 无需密钥。DeepSeek 服务端搜索按请求携带的模型路由（`llmProvider`）判断账号令牌与 API key，不联网校验密钥有效性。
+- 支持工具就绪检查的 Host 会在缺少所需凭据时隐藏插件搜索工具；Parallel、Tavily keyless 与 SearXNG 无需密钥。DeepSeek 服务端搜索按请求携带的模型路由（`llmProvider`）判断账号令牌与 API key，不联网校验密钥有效性。
 - pnpm，用于通过 `dsh plugin` 把插件装进 profile
 
 ## 安装
@@ -49,8 +50,8 @@ dsh plugin --profile web add dsh-web-search-plugin
 安装后，在 Harness Web 界面中完成配置：
 
 1. 打开 **设置 → 网页搜索**，找到本插件的设置卡片。侧栏的 **插件** 页面负责启用或停用组合包，引擎参数在设置卡片中配置。
-2. 选择网页搜索提供方。默认是**跟随会话模型**；也可固定 DeepSeek Search API、DeepSeek 服务端搜索、Tavily、Brave、Serper、SerpApi、Exa、SearXNG、Scavio 或 Firecrawl。
-3. 按需填写所选引擎的 API key，需要密钥的引擎会显示「获取 API key ↗」，点击即可打开官方控制台。Tavily 免 key 使用时选择 `keyless`；SearXNG 填写已启用 JSON 搜索的实例地址，这两种免 key 方式不显示密钥获取链接。已有凭据可以复用，例如 Brave 的 `BRAVE_API_KEY`。
+2. 选择网页搜索提供方。默认是**跟随会话模型**；也可固定 DeepSeek Search API、DeepSeek 服务端搜索、Tavily、Parallel、Brave、Serper、SerpApi、Exa、SearXNG、Scavio 或 Firecrawl。
+3. 按需填写所选引擎的 API key，需要密钥的引擎会显示「获取 API key ↗」，点击即可打开官方控制台。Parallel 无需额外配置。Tavily 免密钥使用时选择 `keyless`。SearXNG 填写已启用 JSON 搜索的实例地址。已有凭据可以复用，例如 Brave 的 `BRAVE_API_KEY`。
 4. 在 **网页获取提供方** 中选择本机直接获取（默认）或 DeepSeek Fetch API。更换搜索提供方不会更改获取方式。
 5. 调整参数并点击页面底部的 **保存**；保存前只修改草稿，下一次操作使用已保存配置。
 
@@ -74,7 +75,7 @@ dsh plugin --profile web add dsh-web-search-plugin
 
 [官方计费说明](https://api-docs.deepseek.com/zh-cn/guides/search/#计费)：Search / Fetch 均按成功且产生结果的请求收费；价格请以官方文档为准。界面不将估算金额当作实际账单。
 
-一次保存会先写凭据，再写引擎和 API 参数，最后用一个 `web` mutation 提交本次修改的搜索/抓取选择。每个命名空间有独立 revision，跨命名空间不是事务；若后续步骤失败，已接受的写入不会自动回滚，页面会提示可能部分保存并保留草稿以便重试。保存期间锁定编辑，放弃修改不触发写入。
+一次保存会先写凭据，再写引擎和 API 参数，最后用一个 `web` mutation 提交本次修改的搜索/抓取选择。每个命名空间有独立 revision，跨命名空间不是事务；若后续步骤失败，已接受的写入不会自动回滚，页面会提示可能部分保存并保留草稿以便重试。由于搜索读取的引擎保存在本插件命名空间，若后续命名空间拒绝写入，已写入的插件配置会被回滚，保存失败的引擎不会接管搜索；回滚本身也失败时，页面会明确给出当前生效的搜索提供方。保存期间锁定编辑，放弃修改不触发写入。
 
 下面的配置表描述本插件调度的后端；官方 Search API 的配置位置如上。
 
@@ -82,8 +83,8 @@ dsh plugin --profile web add dsh-web-search-plugin
 
 | 键 | 默认值 | 含义与范围 |
 |---|---|---|
-| `provider` | `deepseek-search-api` | 卡片上的引擎选择。**跟随会话模型**时写入 `deepseek-official`，实际选择由 Host 按模型路由决定；固定引擎时取 `deepseek-search-api`（复用官方提供方）、`deepseek-official`（DeepSeek 服务端搜索）、`tavily`、`brave`、`serper`、`serpapi`、`exa`、`searxng`、`scavio` 或 `firecrawl`。一次请求只使用所选后端，不会在失败后自动切换到其他后端；未知值会回退到 DeepSeek 服务端搜索 |
-| `maxResults` | `8` | 本插件后端的返回源数量上限（不含官方 Search API），范围 1–20，同时受调用方 `request.maxResults` 上限约束。SearXNG 和 Scavio 不发送请求级数量参数，只在收到响应并按 URL 去重后截取；实际可返回的数量取决于上游结果 |
+| `provider` | `deepseek-search-api` | 卡片上的引擎选择。**跟随会话模型**时写入 `deepseek-official`，实际选择由 Host 按模型路由决定；固定引擎时取 `deepseek-search-api`（复用官方提供方）、`deepseek-official`（DeepSeek 服务端搜索）、`tavily`、`parallel`、`brave`、`serper`、`serpapi`、`exa`、`searxng`、`scavio` 或 `firecrawl`。一次请求只使用所选后端，不会在失败后自动切换到其他后端；未知值会回退到 DeepSeek 服务端搜索 |
+| `maxResults` | `8` | 本插件后端的返回源数量上限（不含官方 Search API），范围 1–20，同时受调用方 `request.maxResults` 上限约束。Parallel、SearXNG 和 Scavio 不发送请求级数量参数，只在收到响应并按 URL 去重后截取；实际可返回的数量取决于上游结果 |
 
 ### 密钥与凭据引用
 
@@ -102,7 +103,7 @@ dsh plugin --profile web add dsh-web-search-plugin
 
 所有字面量字段默认均为空字符串。手动设置的非空字面量密钥优先使用；否则插件按引用名依次查询 **凭据服务 → Harness 启动环境 → 进程环境变量**。`*ApiKeyEnv`填写的是引用名，不是密钥本身；卡片要求名称符合 `[A-Za-z_][A-Za-z0-9_]*`。
 
-DeepSeek 官方账号会话（provider 为 `deepseek-account`）会优先尝试由账号服务获取获准用于该端点的账号令牌；未取得令牌时才使用上述 API key 路径。Tavily `keyless` 和 SearXNG 的搜索请求无需 API key；为 Tavily 配置密钥不会自动切换到 `keyed`，需手动选择该模式。当前 SearXNG 后端不提供实例 token 或自定义鉴权头配置。
+DeepSeek 官方账号会话（provider 为 `deepseek-account`）会优先尝试由账号服务获取获准用于该端点的账号令牌；未取得令牌时才使用上述 API key 路径。Parallel、Tavily `keyless` 和 SearXNG 的搜索请求无需 API key；为 Tavily 配置密钥不会自动切换到 `keyed`，需手动选择该模式。当前 SearXNG 后端不提供实例 token 或自定义鉴权头配置。
 
 凭据写入与 Profile 配置保存分两步执行：保存失败时卡片会保留草稿，但已成功写入的凭据不会自动回滚。日常使用建议通过卡片管理密钥，避免在配置文件中保存明文字面量。
 
@@ -248,7 +249,7 @@ dsh plugin --profile web remove dsh-web-search-plugin
 
 ## 工作方式
 
-本插件通过 `ctx.web` 注册一个稳定 id 为 `dsh-web-search` 的 `WebSearchProvider`，遵循与官方 `@deepseek-ai/dsh-web-search-deepseek` 相同的提供方约定（`inject: ['web']` 和 `ctx.web.registerSearchProvider`）。八个第三方引擎由该提供方内部调度；DeepSeek 服务端搜索由内置 `deepseek-official` 提供方执行，本插件只负责它的参数与迁移。各引擎结果规范化为 `WebSearchResult`（可选 `content` 和 `sources[]`），按 URL 去重。全部配置字段声明为 `volatile()`，保存后无需重启插件即可读取新配置。
+本插件通过 `ctx.web` 注册一个稳定 id 为 `dsh-web-search` 的 `WebSearchProvider`，遵循与官方 `@deepseek-ai/dsh-web-search-deepseek` 相同的提供方约定（`inject: ['web']` 和 `ctx.web.registerSearchProvider`）。九个第三方引擎由该提供方内部调度；DeepSeek 服务端搜索由内置 `deepseek-official` 提供方执行，本插件只负责它的参数与迁移。各引擎结果规范化为 `WebSearchResult`（可选 `content` 和 `sources[]`），按 URL 去重。全部配置字段声明为 `volatile()`，保存后无需重启插件即可读取新配置。
 
 本包是 **bundle**：`dsh.bundle.patch` 声明指向 `cordis.patch.yml`，组合包启用时会插入 Host 行、不固定搜索提供方（默认跟随会话模型），并禁用内置的 `ui-settings-web-search` 设置页——该页与本插件页面配置同一对 `web` / `web-deepseek-api` 接缝，保留两个入口只会造成重复配置。内置 `web-search-deepseek` 保持注册，跟随模式与「DeepSeek 服务端搜索」由它执行；本插件的 `deepseek-official` 引擎值仅用于旧配置迁移。关闭整个组合包会移除这一补丁层，仅关闭其中的 Host 行则不会。没有 bundle 声明时，`dsh plugin add` 只写入依赖，插件不会挂载。
 
@@ -257,6 +258,7 @@ dsh plugin --profile web remove dsh-web-search-plugin
   - **Tavily** — `POST {tavilyBaseURL}/search`。keyless 发送 `x-tavily-access-mode: keyless`；keyed 发送 `authorization: Bearer <key>`，并带 `include_usage` 回传 credits。
   - **Brave** — `GET {braveBaseURL}?q=&count=`，请求头 `x-subscription-token`。不向 session 追加自定义事件。
   - **其余六种 REST 引擎** — 按各自表的 `method` / `auth` / `params` 约定请求。
+- **Parallel** 通过 MCP Streamable HTTP 传输使用 `https://mcp.parallel.ai/mcp` 的 `web_search`。每次搜索按 `2025-11-25` 生命周期依次发送 `initialize`、`notifications/initialized` 和 `tools/call`，并在握手后的请求上带上协商得到的 `MCP-Protocol-Version` 以及服务端返回的 `Mcp-Session-Id`。结果数量由本插件限制；无需凭据，并遵守 HTTP 429 和 503 响应中的 `Retry-After`。
 - 非 2xx 映射为 `WEB_PROVIDER_ERROR`；调用方取消映射为 `WEB_ABORTED`；缺少凭据映射为 `WEB_PROVIDER_CREDENTIAL_MISSING`。
 
 ## 仓库布局
@@ -265,8 +267,9 @@ dsh plugin --profile web remove dsh-web-search-plugin
 lib/config.js      供应商字段命名与旧配置兼容解析
 lib/index.js       Host 插件：volatile Config、按元数据分发提供方、额度路由
 lib/deepseek.js    DeepSeek 后端（Anthropic Messages + web_search_20250305 + 账号令牌）
-lib/providers.js   静态元数据表：8 个 REST provider（另加 deepseek.js 的 DeepSeek，共9 个后端）的请求/鉴权/响应/官方跳转（纯数据，无定制代码）
+lib/providers.js   静态元数据表：8 个 REST 提供方的请求/鉴权/响应/官方跳转（纯数据，无定制代码）
 lib/rest.js        通用 REST 后端：按元数据驱动请求构造与响应规范化（含 Tavily / Brave 的额度与限流 hook）
+lib/parallel.js    免密钥 Parallel Search MCP 后端
 lib/tavily.js      Tavily 专用后端与选项解析（当前分发使用 rest 通用后端）
 lib/brave.js       Brave 专用后端与选项解析（当前分发使用 rest 通用后端）
 lib/usage.js       Tavily/Brave 用量本地缓存与 /usage 对账

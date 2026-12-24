@@ -6,10 +6,10 @@
 
 ## 选择适合你的搜索方式
 
-- **直接调用搜索 API**：DeepSeek Search API、Tavily、Brave Search、Serper、SerpApi、Exa、SearXNG、Scavio、Firecrawl。
+- **直接调用搜索服务**：DeepSeek Search API、Tavily、Parallel、Brave Search、Serper、SerpApi、Exa、SearXNG、Scavio、Firecrawl。
 - **保持官方默认（推荐）**：跟随会话模型。DeepSeek 模型用服务端搜索，其他模型用 DeepSeek Search API，安装后即用。
 - **固定为服务端搜索**：所有模型都使用 DeepSeek 服务端搜索，账号模型发起的请求用已登录账号，其他请求用 API key。
-- **先体验免密钥搜索**：Tavily 选择 `keyless`，或使用支持 JSON 输出的 SearXNG 实例。公共服务可能限流。
+- **先体验免密钥搜索**：选择 Parallel、Tavily 的 `keyless` 模式，或使用支持 JSON 输出的 SearXNG 实例。选择并保存 Parallel 后，搜索词会发送给 Parallel。免费服务有速率限制。
 
 ## 三步开始
 
@@ -21,7 +21,7 @@
 
 ## 费用与凭据
 
-直接调用搜索 API 不会额外发起 DeepSeek 搜索模型请求，但搜索服务可能单独计费，由「计费方式」选定的账号或 API Key 支付；对话及模型读取结果仍消耗 token。DeepSeek 服务端搜索会发起模型请求：搜索不按次收费，但可能产生相应的模型调用费用。本机直接获取免费，可访问内网和本机，但不支持需要 JavaScript 或登录的页面和 PDF；DeepSeek Fetch API 的费用以供应商说明为准。
+直接调用搜索服务 不会额外发起 DeepSeek 搜索模型请求，但搜索服务可能单独计费，由「计费方式」选定的账号或 API Key 支付；对话及模型读取结果仍消耗 token。DeepSeek 服务端搜索会发起模型请求：搜索不按次收费，但可能产生相应的模型调用费用。本机直接获取免费，可访问内网和本机，但不支持需要 JavaScript 或登录的页面和 PDF；DeepSeek Fetch API 的费用以供应商说明为准。
 
 需要密钥的引擎可通过设置页的入口获取 API key，填写后保存。插件沿用 DSH 凭据管理；免密钥模式不代表服务无限额。
 

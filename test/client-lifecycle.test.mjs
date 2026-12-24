@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { loadModule } from "./vm-module.mjs";
 
 function setupClient(options = {}) {
 	let bundle;
@@ -93,7 +94,7 @@ function setupClient(options = {}) {
 	let serve;
 	const context = {
 		effect: (start) => start(),
-		locale: { bind: () => (key) => key, register: () => () => {} },
+		locale: { bind: () => options.translate ?? ((key) => key), register: () => () => {} },
 		configForms: {
 			get: ns => ns === "web" ? web : ns === "web-deepseek-api" ? api : ns === "web-search-deepseek" ? legacy : scope,
 			whileServed: (_namespaces, register) => { serve = register; return () => {}; }
@@ -101,7 +102,7 @@ function setupClient(options = {}) {
 		remote: {
 			$on: () => () => {},
 			credentials: {
-				describe: async () => ({ ok: true, value: { DEEPSEEK_API_KEY: { configured: true, writable: true } } }),
+				describe: options.credentialDescribe ?? (async () => ({ ok: true, value: { DEEPSEEK_API_KEY: { configured: true, writable: true } } })),
 				set: options.credentialSet ?? (async () => { throw new Error("write rejected"); })
 			}
 		},
@@ -152,6 +153,48 @@ test("following the conversation model leaves searchProvider unset and carries D
 	assert.equal(c.legacy.value.maxUses, 7);
 	assert.equal(c.legacy.value.baseURL, "https://messages.test/anthropic/v1");
 	assert.equal(c.legacy.value.apiKeyEnv, "DEEPSEEK_API_KEY");
+	c.stop();
+});
+
+test("Parallel with local fetch skips credential lookups until API fetch is selected", () => {
+	const lookups = [];
+	const c = card({
+		provider: "parallel",
+		credentialDescribe: async refs => { lookups.push([...refs]); return { ok: true, value: {} }; }
+	});
+	assert.deepEqual(lookups, []);
+	c.edit("ws-fetch-provider", "deepseek-fetch-api");
+	assert.deepEqual(lookups, [["DEEPSEEK_API_KEY"]]);
+	c.stop();
+});
+
+test("Parallel can be pinned and switched back to follow mode without saving keys or fetch settings", async () => {
+	const credentials = [];
+	const c = card({
+		scopes: { web: {
+			value: { searchProvider: undefined, fetchProvider: "deepseek-fetch-api" },
+			base: { fetchProvider: "http" }
+		} },
+		credentialSet: async (...args) => { credentials.push(args); return { ok: true }; }
+	});
+	const provider = () => c.nodes().find(node => node.props?.id === "ws-provider");
+	assert.equal(provider().props.value, "__auto__");
+	assert.ok(c.nodes().some(node => node.type === "option" && node.props.value === "parallel"));
+	c.edit("ws-provider", "parallel");
+	assert.equal(provider().props.value, "parallel");
+	assert.ok(c.nodes().includes("providerParallelHint"));
+	assert.ok(c.nodes().some(node => node.props?.id === "ws-max"));
+	assert.ok(!c.nodes().some(node => node.props?.id?.startsWith("ws-parallel-")));
+	assert.equal(c.web.value.searchProvider, undefined);
+	await c.save();
+	assert.equal(c.values.provider, "parallel");
+	assert.equal(c.web.value.searchProvider, "dsh-web-search");
+	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	c.edit("ws-provider", "__auto__");
+	await c.save();
+	assert.equal(c.web.value.searchProvider, undefined);
+	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	assert.deepEqual(credentials, []);
 	c.stop();
 });
 
@@ -277,6 +320,89 @@ test("refused provider selection after accepted API settings can be retried with
 	assert.equal(c.writes.filter(write => write.ns === "web-deepseek-api").length, 1);
 	assert.equal(c.web.value.searchProvider, "deepseek-search-api");
 	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	c.stop();
+});
+
+/**
+ * The backend a search actually reaches for one saved plugin section, through
+ * the host half of the plugin.
+ * @param values - the `dsh-web-search-plugin` namespace as the card left it.
+ * @returns the id of the backend the registered provider dispatched to.
+ */
+async function selectedBackend(values) {
+	const schemaField = { default() { return this; }, volatile() { return this; }, role() { return this; }, step() { return this; }, min() { return this; }, max() { return this; } };
+	const schema = { object: () => ({}), string: () => schemaField, number: () => schemaField, boolean: () => schemaField };
+	const backend = (id) => class { available() { return true; } async ready() { return true; } async search() { return { id }; } };
+	const { apply } = await loadModule("lib/index.js", () => {}, {}, undefined, {
+		"@deepseek-ai/schemastery": { default: schema },
+		"./parallel.js": { ParallelSearchProvider: backend("parallel") },
+		"./tavily.js": { TAVILY_DEFAULT_API_KEY_ENV: "TAVILY_API_KEY", TAVILY_DEFAULT_BASE_URL: "https://tavily.test", TavilySearchProvider: class {}, resolveTavilyOptions: () => ({}) },
+		"./brave.js": { BRAVE_DEFAULT_API_KEY_ENV: "BRAVE_API_KEY", BRAVE_DEFAULT_BASE_URL: "https://brave.test", BraveSearchProvider: class {}, resolveBraveOptions: () => ({}) },
+		"./deepseek.js": { DEEPSEEK_DEFAULT_API_KEY_ENV: "DEEPSEEK_API_KEY", DEEPSEEK_DEFAULT_BASE_URL: "https://deepseek.test", DeepSeekSearchProvider: backend("deepseek-official"), resolveDeepseekOptions: () => ({}) },
+		"./usage.js": { TAVILY_USAGE_POLL_MS: 600_000, UsageTracker: class {} },
+		"./rest.js": { RestSearchProvider: class { constructor(id) { this.id = id; } async search() { return { id: this.id }; } }, resolveRestProvider: () => ({}) },
+		"./providers.js": { BUILTIN_REST_IDS: ["tavily", "serper"], REST_PROVIDERS: [], findProvider: (id) => ({ id }) }
+	});
+	const config = new Proxy({}, { get: (_target, field) => ({ get: () => values[field] }) });
+	let selected;
+	apply({ effect: () => {}, inject: () => {}, web: { registerSearchProvider: (provider) => { selected = provider; } } }, config);
+	return (await selected.search({ query: "after a failed save" })).id;
+}
+
+test("a refused web write rolls the engine back, so the next search keeps the saved backend", async () => {
+	let allow = false;
+	const c = card({
+		provider: "tavily",
+		values: { provider: "tavily" },
+		user: { provider: "tavily" },
+		scopes: { web: { mutate: async () => allow } }
+	});
+	assert.equal(await selectedBackend(c.values), "tavily");
+	c.edit("ws-provider", "parallel");
+	c.edit("ws-fetch-provider", "deepseek-fetch-api");
+	await c.save();
+	assert.ok(c.nodes().includes("partialFailed"));
+	assert.equal(c.values.provider, "tavily", "the written engine is undone with the refused selection");
+	assert.equal(c.web.value.searchProvider, "dsh-web-search");
+	assert.equal(c.web.value.fetchProvider, "http");
+	assert.equal(await selectedBackend(c.values), "tavily", "a refused save never routes queries to Parallel");
+	assert.deepEqual(JSON.parse(JSON.stringify(c.mutations.map(({ ops }) => ops.map((op) => [op.op, op.path[0], op.value])))), [
+		[["set", "provider", "parallel"]],
+		[["set", "provider", "tavily"]]
+	]);
+	allow = true;
+	await c.save();
+	assert.equal(c.values.provider, "parallel");
+	assert.equal(c.web.value.searchProvider, "dsh-web-search");
+	assert.equal(c.web.value.fetchProvider, "deepseek-fetch-api");
+	assert.equal(await selectedBackend(c.values), "parallel");
+	c.stop();
+});
+
+test("an engine that cannot be rolled back is reported with the backend queries now reach", async () => {
+	let writes = 0;
+	const c = card({
+		provider: "tavily",
+		values: { provider: "tavily" },
+		user: { provider: "tavily" },
+		translate: (key) => key === "routingStuck" ? "Searches now go to {provider}." : key,
+		mutate: async (ops) => {
+			if (++writes > 1) return false;
+			for (const op of ops) {
+				if (op.op === "set") c.values[op.path[0]] = op.value;
+				else delete c.values[op.path[0]];
+			}
+			return true;
+		},
+		scopes: { web: { mutate: async () => false } }
+	});
+	c.edit("ws-provider", "parallel");
+	await c.save();
+	assert.equal(writes, 2, "the rollback is attempted once");
+	assert.equal(c.values.provider, "parallel");
+	assert.equal(c.web.value.searchProvider, "dsh-web-search");
+	assert.ok(c.nodes().includes("Searches now go to Parallel."));
+	assert.equal(await selectedBackend(c.values), "parallel", "the message names the backend the next search reaches");
 	c.stop();
 });
 
