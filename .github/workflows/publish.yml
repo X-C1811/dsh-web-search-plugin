@@ -133,11 +133,14 @@ jobs:
           EXPECTED_TAGS: ${{ steps.release.outputs.expected_tags }}
         run: |
           wait_for_registry() {
-            for attempt in {1..12}; do
+            local max_attempts=$1
+            local attempt
+            shift
+            for ((attempt = 1; attempt <= max_attempts; attempt++)); do
               if "$@"; then
                 return 0
               fi
-              if [ "$attempt" -lt 12 ]; then
+              if [ "$attempt" -lt "$max_attempts" ]; then
                 sleep 10
               fi
             done
@@ -145,8 +148,8 @@ jobs:
             return 1
           }
 
-          # A freshly published version can take time to become visible to the registry API.
-          wait_for_registry npm view "$PACKAGE_NAME@$VERSION" version --prefer-online --fetch-retries=0
+          # Allow up to five minutes of retry intervals for npm to make a new version visible.
+          wait_for_registry 31 npm view "$PACKAGE_NAME@$VERSION" version --prefer-online --fetch-retries=0
           read -ra tags <<< "$EXTRA_TAGS"
           for tag in "${tags[@]}"; do
             npm dist-tag add "$PACKAGE_NAME@$VERSION" "$tag"
@@ -162,7 +165,7 @@ jobs:
                 }
               '
             }
-            wait_for_registry tags_are_visible
+            wait_for_registry 12 tags_are_visible
           fi
 
       - name: Publish GitHub Release
