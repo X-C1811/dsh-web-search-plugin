@@ -114,7 +114,7 @@ test("Parallel completes the MCP initialize lifecycle and carries the negotiated
 	assert.deepEqual(handshake.message.params, {
 		protocolVersion: "2025-11-25",
 		capabilities: {},
-		clientInfo: { name: "dsh-web-search-plugin", version: "0.8.1-rc.2" }
+		clientInfo: { name: "dsh-web-search-plugin", version: "0.8.2-alpha.1" }
 	});
 	assert.equal(handshake.headers.get("accept"), "application/json, text/event-stream");
 	assert.equal(handshake.headers.get("mcp-protocol-version"), null);
